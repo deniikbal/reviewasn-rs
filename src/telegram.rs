@@ -545,14 +545,11 @@ async fn proses_tombol(bot: &Bot, cq: &CallbackQuery, state: &RunStateRef) {
     };
     match cq.data.as_deref().unwrap_or("") {
         "run" => {
-            pf(&format!("[run] masuk chat={chat} sedang_jalan={}\n", tg_sedang_jalan(state)));
             if tg_sedang_jalan(state) {
-                pf("[run] ditolak: sedang berjalan\n");
                 balas(bot, chat, "⏳ Sedang berjalan.").await;
                 return;
             }
             let cfg = baca_config();
-            pf(&format!("[run] akun terbaca={}\n", cfg.akun.len()));
             if cfg.akun.is_empty() {
                 balas(bot, chat, "Belum ada akun. Ketik /start.").await;
                 return;
@@ -564,7 +561,7 @@ async fn proses_tombol(bot: &Bot, cq: &CallbackQuery, state: &RunStateRef) {
                 format!("▶ Menjalankan review untuk {} akun...", cfg.akun.len()),
             )
             .await;
-            pf("[run] balasan pembuka sudah dikirim\n");
+
 
             let state2 = Arc::clone(state);
             let bot2 = bot.clone();

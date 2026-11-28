@@ -290,7 +290,6 @@ pub async fn login(page: &Page, akun: &Akun) -> Result<()> {
         .map_err(|e| anyhow!("buka halaman login: {e}"))?;
     stabil(Duration::from_millis(500)).await;
 
-    p("      Isi form login...");
     let v_nip = isi_kuat(
         page,
         "input[name='nip'], input[type='text']",
@@ -307,21 +306,16 @@ pub async fn login(page: &Page, akun: &Akun) -> Result<()> {
     )
     .await
     .map_err(|e| anyhow!("input password: {e}"))?;
-    pf(&format!(
-        "      Nilai kolom: NIP={} | password={} karakter\n",
-        if v_nip.contains(&akun.nip) { "terisi" } else { "TIDAK terisi" },
-        akun.password.chars().count()
-    ));
-    let _ = v_pw;
+    // Nilai kolom hanya dilaporkan kalau ada yang gagal terisi.
+    if !v_nip.contains(&akun.nip) || v_pw.is_empty() {
+        pf(&format!(
+            "      PERINGATAN: kolom login tidak terisi penuh (NIP={}, password={} karakter)\n",
+            if v_nip.contains(&akun.nip) { "ok" } else { "kosong" },
+            akun.password.chars().count()
+        ));
+    }
     submit(page, Duration::from_secs(10)).await?;
     stabil(Duration::from_secs(1)).await;
-    let teks_login = page
-        .evaluate("() => (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 400)")
-        .await
-        .ok()
-        .and_then(|r| r.into_value::<String>().ok())
-        .unwrap_or_default();
-    pf(&format!("      Setelah submit login: url={} teks={teks_login}\n", url_halaman(page).await));
 
     p("[2/5] Masukkan kode MFA...");
     for _ in 0..15 {
@@ -397,26 +391,12 @@ pub async fn login(page: &Page, akun: &Akun) -> Result<()> {
             return el.value;
         }}"
     );
-    let terisi = otp_input
-        .call_js_fn(js.as_str(), false)
-        .await
-        .ok()
-        .map(|r| format!("{r:?}"))
-        .unwrap_or_default();
-    pf(&format!("      Isi kolom OTP: {:?}\n", terisi));
+    let _ = otp_input.call_js_fn(js.as_str(), false).await;
 
     stabil(Duration::from_millis(300)).await;
     submit(page, Duration::from_secs(10)).await?;
 
     stabil(Duration::from_secs(2)).await;
-    let url_akhir = url_halaman(page).await;
-    let teks_akhir = page
-        .evaluate("() => (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 200)")
-        .await
-        .ok()
-        .and_then(|r| r.into_value::<String>().ok())
-        .unwrap_or_default();
-    pf(&format!("      Setelah MFA: url={url_akhir} teks={teks_akhir}\n"));
     Ok(())
 }
 
