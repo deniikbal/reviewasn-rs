@@ -331,14 +331,48 @@ pub async fn login(page: &Page, akun: &Akun) -> Result<()> {
     let otp = kode_totp(&akun.secret);
     pf(&format!("      Kode MFA: {otp}\n"));
 
+    // Form OTP di SMARTASN memakai handler per-ketukan; type_str sekaligus sering
+    // hanya terekam sebagian sehingga server menolak kode ("MFA salah" berulang).
     let _ = otp_input.click().await;
     let _ = otp_input
-        .call_js_fn("function() { this.select(); }", false)
+        .call_js_fn("function() { this.select(); this.value = ''; }", false)
         .await;
-    otp_input.type_str(&otp).await?;
+    for ch in otp.chars() {
+        otp_input.type_str(&ch.to_string()).await?;
+        stabil(Duration::from_millis(80)).await;
+    }
+    // Pastikan nilai benar-benar masuk walau framework mengabaikan event keyboard.
+    let js = format!(
+        "function() {{
+            const el = this;
+            if (!el.value || el.value.replace(/\\D/g, '') !== '{otp}') {{
+                el.value = '{otp}';
+                el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+            }}
+            return el.value;
+        }}"
+    );
+    let terisi = otp_input
+        .call_js_fn(js.as_str(), false)
+        .await
+        .ok()
+        .map(|r| format!("{r:?}"))
+        .unwrap_or_default();
+    pf(&format!("      Isi kolom OTP: {:?}\n", terisi));
+
+    stabil(Duration::from_millis(300)).await;
     submit(page, Duration::from_secs(10)).await?;
 
     stabil(Duration::from_secs(2)).await;
+    let url_akhir = url_halaman(page).await;
+    let teks_akhir = page
+        .evaluate("() => (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 200)")
+        .await
+        .ok()
+        .and_then(|r| r.into_value::<String>().ok())
+        .unwrap_or_default();
+    pf(&format!("      Setelah MFA: url={url_akhir} teks={teks_akhir}\n"));
     Ok(())
 }
 
