@@ -128,6 +128,20 @@ pub async fn telegram_main(token: &str) -> anyhow::Result<()> {
             if up.id.0 as i32 >= offset {
                 offset = up.id.0 as i32 + 1;
             }
+            // Jejak diagnostik: apa yang benar-benar diterima bot dari Telegram.
+            match &up.kind {
+                UpdateKind::Message(m) => pf(&format!(
+                    "[pesan] chat={} teks={:?}\n",
+                    m.chat.id.0,
+                    m.text().unwrap_or("")
+                )),
+                UpdateKind::CallbackQuery(cq) => pf(&format!(
+                    "[tombol] chat={:?} data={:?}\n",
+                    cq.message.as_ref().map(|m| m.chat().id.0),
+                    cq.data
+                )),
+                other => pf(&format!("[lain] {:?}\n", other)),
+            }
             match up.kind {
                 UpdateKind::Message(msg) => {
                     if !boleh(msg.chat.id.0) {
@@ -499,11 +513,14 @@ async fn proses_tombol(bot: &Bot, cq: &CallbackQuery, state: &RunStateRef) {
     };
     match cq.data.as_deref().unwrap_or("") {
         "run" => {
+            pf(&format!("[run] masuk chat={chat} sedang_jalan={}\n", tg_sedang_jalan(state)));
             if tg_sedang_jalan(state) {
+                pf("[run] ditolak: sedang berjalan\n");
                 balas(bot, chat, "⏳ Sedang berjalan.").await;
                 return;
             }
             let cfg = baca_config();
+            pf(&format!("[run] akun terbaca={}\n", cfg.akun.len()));
             if cfg.akun.is_empty() {
                 balas(bot, chat, "Belum ada akun. Ketik /start.").await;
                 return;
@@ -515,10 +532,20 @@ async fn proses_tombol(bot: &Bot, cq: &CallbackQuery, state: &RunStateRef) {
                 format!("▶ Menjalankan review untuk {} akun...", cfg.akun.len()),
             )
             .await;
+            pf("[run] balasan pembuka sudah dikirim\n");
 
             let state2 = Arc::clone(state);
+            let bot2 = bot.clone();
             tokio::spawn(async move {
-                let _ = crate::browser::jalankan(&cfg.akun, &cfg, true).await;
+                // Galat browser HARUS sampai ke pengguna; dulu ditelan `let _ =`
+                // sehingga tombol Review tampak tidak bereaksi sama sekali.
+                match crate::browser::jalankan(&cfg.akun, &cfg, true).await {
+                    Ok(()) => balas(&bot2, chat, "✅ Review selesai.").await,
+                    Err(e) => {
+                        pf(&format!("[run] GAGAL: {e:?}\n"));
+                        balas(&bot2, chat, format!("❌ Review gagal: {e}")).await;
+                    }
+                }
                 tg_set_run(&state2, false, "Selesai.");
             });
         }
@@ -556,7 +583,10 @@ async fn proses_tombol(bot: &Bot, cq: &CallbackQuery, state: &RunStateRef) {
 }
 
 async fn balas(bot: &Bot, chat: i64, teks: impl Into<String>) {
-    let _ = bot.send_message(ChatId(chat), teks.into()).await;
+    // Jangan telan galat: tanpa ini kegagalan kirim tidak terlihat sama sekali.
+    if let Err(e) = bot.send_message(ChatId(chat), teks.into()).await {
+        pf(&format!("[galat balas] chat={chat} err={e:?}\n"));
+    }
 }
 
 async fn balas_tombol(bot: &Bot, chat: i64, teks: impl Into<String>) {

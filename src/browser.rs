@@ -122,6 +122,14 @@ pub async fn luncurkan(headless: bool) -> Result<Browser> {
         .arg("--disable-popup-blocking")
         .arg("--lang=id-ID")
         .incognito();
+    // Di VPS ini deteksi otomatis menemukan /snap/bin/chromium (pembungkus snap)
+    // yang gagal saat dijalankan non-root: "cannot run daemon ... state.lock".
+    // CHROME_PATH memaksa biner/wrapper yang benar.
+    if let Ok(p) = std::env::var("CHROME_PATH") {
+        if !p.trim().is_empty() {
+            builder = builder.chrome_executable(p.trim());
+        }
+    }
     if headless {
         builder = builder.no_sandbox();
     } else {
