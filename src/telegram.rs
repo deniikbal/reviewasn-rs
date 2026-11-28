@@ -103,8 +103,10 @@ pub async fn telegram_main(token: &str) -> anyhow::Result<()> {
     loop {
         let ups = match bot
             .get_updates()
+            // Ambil pendek: klien reqwest bawaan teloxide punya batas 17 detik,
+            // jadi long-poll 60 detik selalu berakhir "TimedOut".
             .offset(offset)
-            .timeout(60)
+            .timeout(10)
             .limit(100)
             .await
         {
