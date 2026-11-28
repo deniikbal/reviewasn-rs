@@ -1,0 +1,33 @@
+name: build-linux-static
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # ganti jadi aarch64-unknown-linux-musl kalau VPS ARM (Raspberry Pi/HG60P)
+        target: [x86_64-unknown-linux-musl]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable + target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          target: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      # linker cross untuk musl target (ring/openssl kalau ada native dep)
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - run: cargo build --release --locked --bin reviewasn --target ${{ matrix.target }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reviewasn-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/reviewasn

@@ -34,8 +34,7 @@ Update sistem dan pasang tool‑tool dasar:
 
 ```bash
 sudo apt update && sudo apt upgrade -y
-sudo apt install -y build-essential git curl wget ca-certificates \
-                    libssl-dev libzstd-dev pkg-config
+sudo apt install -y build-essential git curl wget ca-certificates \ libssl-dev libzstd-dev pkg-config
 ```
 
 ---
