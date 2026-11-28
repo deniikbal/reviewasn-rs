@@ -7,7 +7,7 @@ use teloxide::types::{
     CallbackQuery, ChatId, InlineKeyboardButton, InlineKeyboardMarkup, Message, UpdateKind,
 };
 
-use crate::config::{baca_config, simpan_config, Akun};
+use crate::config::{baca_config_chat, simpan_config_chat, Akun};
 use crate::qr::{bytes_to_img, pindai_qr};
 use crate::totp::{kode_totp, normalisasi_secret};
 use crate::ui::{hanya_angka, p, pf};
@@ -22,6 +22,19 @@ struct Sesi {
 struct RunState {
     jalan: bool,
     info: String,
+}
+
+/// Chat yang menerima progres review berjalan (satu pada satu waktu).
+static TUJUAN_LOG: Mutex<Option<i64>> = Mutex::new(None);
+
+fn set_tujuan_log(chat: Option<i64>) {
+    if let Ok(mut g) = TUJUAN_LOG.lock() {
+        *g = chat;
+    }
+}
+
+fn tujuan_log() -> Option<i64> {
+    TUJUAN_LOG.lock().ok().and_then(|g| *g)
 }
 
 type SesiMap = Arc<Mutex<HashMap<i64, Sesi>>>;
@@ -77,35 +90,27 @@ pub async fn telegram_main(token: &str) -> anyhow::Result<()> {
 
     let bot = Bot::new(token);
 
-    // Progres browser juga dikirim ke Telegram, bukan hanya ke stdout: tanpa ini
-    // pengguna hanya melihat "Menjalankan review..." lalu diam sampai selesai/gagal.
-    // Tujuan = chat di TG_IZIN; kalau kosong, progres tetap hanya ke log.
+    // Progres browser dikirim ke chat yang menekan "Jalankan Review", bukan ke
+    // daftar TG_IZIN: tiap guru hanya melihat proses miliknya sendiri.
     {
-        let tujuan: Vec<i64> = std::env::var("TG_IZIN")
-            .unwrap_or_default()
-            .split(',')
-            .filter_map(|s| s.trim().parse::<i64>().ok())
-            .collect();
-        if !tujuan.is_empty() {
-            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-            crate::ui::set_logger(move |teks| {
-                let _ = tx.send(teks.to_string());
-            });
-            let bot_log = bot.clone();
-            tokio::spawn(async move {
-                while let Some(t) = rx.recv().await {
-                    let baris = t.trim_end();
-                    if baris.is_empty() {
-                        continue;
-                    }
-                    for c in &tujuan {
-                        if let Err(e) = bot_log.send_message(ChatId(*c), baris).await {
-                            eprintln!("[galat log telegram] {e:?}");
-                        }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        crate::ui::set_logger(move |teks| {
+            let _ = tx.send(teks.to_string());
+        });
+        let bot_log = bot.clone();
+        tokio::spawn(async move {
+            while let Some(t) = rx.recv().await {
+                let baris = t.trim_end();
+                if baris.is_empty() {
+                    continue;
+                }
+                if let Some(c) = tujuan_log() {
+                    if let Err(e) = bot_log.send_message(ChatId(c), baris).await {
+                        eprintln!("[galat log telegram] {e:?}");
                     }
                 }
-            });
-        }
+            }
+        });
     }
 
     let me = match bot.get_me().await {
@@ -255,7 +260,7 @@ async fn proses_pesan_inner(bot: &Bot, m: &Message, s: &mut Sesi, state: &RunSta
                 return;
             }
             s.step.clear();
-            let cfg = baca_config();
+            let cfg = baca_config_chat(id);
             if !arg.is_empty() {
                 for a in &cfg.akun {
                     if a.nip == arg && !a.secret.is_empty() {
@@ -322,7 +327,7 @@ async fn proses_pesan_inner(bot: &Bot, m: &Message, s: &mut Sesi, state: &RunSta
             return;
         }
         "hapus" => {
-            let cfg = baca_config();
+            let cfg = baca_config_chat(id);
             let nip = arg.trim().to_string();
             let mut baru_dihapus = false;
             let mut akun_baru = Vec::new();
@@ -338,7 +343,7 @@ async fn proses_pesan_inner(bot: &Bot, m: &Message, s: &mut Sesi, state: &RunSta
             if baru_dihapus {
                 let mut cfg = cfg;
                 cfg.akun = akun_baru;
-                simpan_config(&cfg);
+                simpan_config_chat(id, &cfg);
                 balas(
                     bot,
                     id,
@@ -351,7 +356,7 @@ async fn proses_pesan_inner(bot: &Bot, m: &Message, s: &mut Sesi, state: &RunSta
             return;
         }
         "akun" => {
-            let cfg = baca_config();
+            let cfg = baca_config_chat(id);
             if cfg.akun.is_empty() {
                 balas(bot, id, "Belum ada akun tersimpan. Ketik /start.").await;
                 return;
@@ -386,7 +391,7 @@ async fn proses_pesan_inner(bot: &Bot, m: &Message, s: &mut Sesi, state: &RunSta
                 balas(bot, id, "NIP sepertinya salah, coba lagi:").await;
                 return;
             }
-            let cfg = baca_config();
+            let cfg = baca_config_chat(id);
             for a in &cfg.akun {
                 if a.nip == nip && !a.secret.is_empty() {
                     s.step.clear();
@@ -419,7 +424,7 @@ async fn proses_pesan_inner(bot: &Bot, m: &Message, s: &mut Sesi, state: &RunSta
         }
         "" => {
             let teks = m.text().unwrap_or("").trim().to_string();
-            let cfg = baca_config();
+            let cfg = baca_config_chat(id);
             for a in &cfg.akun {
                 if a.nip == teks && !a.secret.is_empty() {
                     balas_tombol(
@@ -506,7 +511,7 @@ async fn proses_foto(bot: &Bot, m: &Message, sesi: &SesiMap) {
         return;
     }
 
-    let mut cfg = baca_config();
+    let mut cfg = baca_config_chat(id);
     let mut ada = false;
     for a in cfg.akun.iter_mut() {
         if a.nip == s.nip {
@@ -522,7 +527,7 @@ async fn proses_foto(bot: &Bot, m: &Message, sesi: &SesiMap) {
             secret: secret.clone(),
         });
     }
-    simpan_config(&cfg);
+    simpan_config_chat(id, &cfg);
 
     let nip = s.nip.clone();
     let mut s = s;
@@ -549,12 +554,13 @@ async fn proses_tombol(bot: &Bot, cq: &CallbackQuery, state: &RunStateRef) {
                 balas(bot, chat, "⏳ Sedang berjalan.").await;
                 return;
             }
-            let cfg = baca_config();
+            let cfg = baca_config_chat(chat);
             if cfg.akun.is_empty() {
                 balas(bot, chat, "Belum ada akun. Ketik /start.").await;
                 return;
             }
             tg_set_run(state, true, "Telegram");
+            set_tujuan_log(Some(chat));
             balas(
                 bot,
                 chat,
@@ -576,10 +582,11 @@ async fn proses_tombol(bot: &Bot, cq: &CallbackQuery, state: &RunStateRef) {
                     }
                 }
                 tg_set_run(&state2, false, "Selesai.");
+                set_tujuan_log(None);
             });
         }
         "mfa" => {
-            let cfg = baca_config();
+            let cfg = baca_config_chat(chat);
             let mut msg = String::from("🔑 Kode MFA:\n");
             for a in &cfg.akun {
                 if a.secret.is_empty() {

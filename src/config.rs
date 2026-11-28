@@ -52,6 +52,12 @@ pub fn config_path() -> PathBuf {
     base_dir().join("akun.json")
 }
 
+/// Berkas akun per pemilik bot Telegram: satu guru satu berkas, jadi kredensial
+/// tidak tercampur dan /hapus tidak bisa menyentuh akun orang lain.
+pub fn config_path_chat(chat_id: i64) -> PathBuf {
+    base_dir().join(format!("akun-{chat_id}.json"))
+}
+
 pub fn lock_path() -> PathBuf {
     base_dir().join("reviewasn.lock")
 }
@@ -100,7 +106,14 @@ fn parse_env(data: &str) -> Vec<(String, String)> {
 }
 
 pub fn baca_config() -> Config {
-    let path = config_path();
+    baca_config_dari(config_path())
+}
+
+pub fn baca_config_chat(chat_id: i64) -> Config {
+    baca_config_dari(config_path_chat(chat_id))
+}
+
+fn baca_config_dari(path: PathBuf) -> Config {
     let Ok(data) = fs::read_to_string(&path) else {
         return Config::default();
     };
@@ -124,10 +137,17 @@ pub fn baca_config() -> Config {
 }
 
 pub fn simpan_config(cfg: &Config) {
+    simpan_config_ke(config_path(), cfg)
+}
+
+pub fn simpan_config_chat(chat_id: i64, cfg: &Config) {
+    simpan_config_ke(config_path_chat(chat_id), cfg)
+}
+
+fn simpan_config_ke(path: PathBuf, cfg: &Config) {
     let Ok(data) = serde_json::to_string_pretty(cfg) else {
         return;
     };
-    let path = config_path();
     let _ = fs::write(&path, data);
     // File berisi password & secret TOTP: jangan biarkan terbaca user lain.
     #[cfg(unix)]
