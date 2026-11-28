@@ -1,0 +1,16 @@
+[Unit]
+Description=ReviewASN - bot Telegram
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=reviewasn
+Group=reviewasn
+WorkingDirectory=/opt/reviewasn
+ExecStart=/opt/reviewasn/reviewasn --telegram
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
