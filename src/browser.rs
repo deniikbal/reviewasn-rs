@@ -118,6 +118,14 @@ const JS_KLIK_SELALU: &str = r#"
 // =============================================
 
 pub async fn luncurkan(headless: bool) -> Result<Browser> {
+    // Sisa proses Chrome/profil dari percobaan sebelumnya memegang SingletonLock di
+    // /tmp/chromiumoxide-runner sehingga launch berikutnya langsung mati dengan
+    // "Failed to create ... SingletonLock: File exists". Bersihkan dulu.
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", "user-data-dir=/tmp/chromiumoxide-runner"])
+        .status();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let _ = std::fs::remove_dir_all("/tmp/chromiumoxide-runner");
     let mut builder = BrowserConfig::builder()
         .arg("--disable-popup-blocking")
         .arg("--lang=id-ID")
