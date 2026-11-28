@@ -290,13 +290,27 @@ pub async fn login(page: &Page, akun: &Akun) -> Result<()> {
         stabil(Duration::from_millis(500)).await;
     }
 
-    let otp_input = tunggu_elemen(
+    let otp_input = match tunggu_elemen(
         page,
         "input[inputmode='numeric'], input[autocomplete='one-time-code'], input[maxlength='6']",
         Duration::from_secs(15),
     )
     .await
-    .map_err(|e| anyhow!("halaman MFA tidak muncul: {e}"))?;
+    {
+        Ok(e) => e,
+        Err(e) => {
+            // Tanpa konteks ini, "halaman MFA tidak muncul" tidak bisa dibedakan
+            // antara password ditolak, halaman masih memuat, atau selector berubah.
+            let url = url_halaman(page).await;
+            let teks = page
+                .evaluate("() => (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 240)")
+                .await
+                .ok()
+                .and_then(|r| r.into_value::<String>().ok())
+                .unwrap_or_default();
+            return Err(anyhow!("halaman MFA tidak muncul: {e} | url={url} | teks={teks}"));
+        }
+    };
 
     let sisa = sisa_detik();
     if sisa < 8 {

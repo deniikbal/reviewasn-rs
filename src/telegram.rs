@@ -76,6 +76,38 @@ pub async fn telegram_main(token: &str) -> anyhow::Result<()> {
     }
 
     let bot = Bot::new(token);
+
+    // Progres browser juga dikirim ke Telegram, bukan hanya ke stdout: tanpa ini
+    // pengguna hanya melihat "Menjalankan review..." lalu diam sampai selesai/gagal.
+    // Tujuan = chat di TG_IZIN; kalau kosong, progres tetap hanya ke log.
+    {
+        let tujuan: Vec<i64> = std::env::var("TG_IZIN")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|s| s.trim().parse::<i64>().ok())
+            .collect();
+        if !tujuan.is_empty() {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+            crate::ui::set_logger(move |teks| {
+                let _ = tx.send(teks.to_string());
+            });
+            let bot_log = bot.clone();
+            tokio::spawn(async move {
+                while let Some(t) = rx.recv().await {
+                    let baris = t.trim_end();
+                    if baris.is_empty() {
+                        continue;
+                    }
+                    for c in &tujuan {
+                        if let Err(e) = bot_log.send_message(ChatId(*c), baris).await {
+                            eprintln!("[galat log telegram] {e:?}");
+                        }
+                    }
+                }
+            });
+        }
+    }
+
     let me = match bot.get_me().await {
         Ok(m) => m,
         Err(e) => {
