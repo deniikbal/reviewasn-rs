@@ -199,6 +199,36 @@ pub async fn isi(page: &Page, selector: &str, nilai: &str, batas: Duration) -> R
     Ok(())
 }
 
+/// Isi kolom dengan cara yang tahan terhadap framework yang mengabaikan ketukan
+/// terlalu cepat: satu karakter per ketukan, lalu verifikasi nilainya lewat JS.
+pub async fn isi_kuat(page: &Page, selector: &str, nilai: &str, batas: Duration) -> Result<String> {
+    let el = tunggu_elemen(page, selector, batas).await?;
+    let _ = el.click().await;
+    let _ = el
+        .call_js_fn("function() { this.select(); this.value = ''; }", false)
+        .await;
+    for ch in nilai.chars() {
+        el.type_str(&ch.to_string()).await?;
+        stabil(Duration::from_millis(40)).await;
+    }
+    let js = format!(
+        "function() {{
+            const el = this;
+            if ((el.value || '') !== '{nilai}') {{
+                el.value = '{nilai}';
+                el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+            }}
+            return el.value;
+        }}"
+    );
+    Ok(el
+        .call_js_fn(js.as_str(), false)
+        .await
+        .map(|r| format!("{r:?}"))
+        .unwrap_or_default())
+}
+
 pub async fn aktif(page: &Page, selector: &str, batas: Duration) -> Result<()> {
     let el = tunggu_elemen(page, selector, batas).await?;
     if !terlihat(&el).await {
@@ -261,7 +291,7 @@ pub async fn login(page: &Page, akun: &Akun) -> Result<()> {
     stabil(Duration::from_millis(500)).await;
 
     p("      Isi form login...");
-    isi(
+    let v_nip = isi_kuat(
         page,
         "input[name='nip'], input[type='text']",
         &akun.nip,
@@ -269,7 +299,7 @@ pub async fn login(page: &Page, akun: &Akun) -> Result<()> {
     )
     .await
     .map_err(|e| anyhow!("input NIP: {e}"))?;
-    isi(
+    let v_pw = isi_kuat(
         page,
         "input[type='password']",
         &akun.password,
@@ -277,7 +307,21 @@ pub async fn login(page: &Page, akun: &Akun) -> Result<()> {
     )
     .await
     .map_err(|e| anyhow!("input password: {e}"))?;
+    pf(&format!(
+        "      Nilai kolom: NIP={} | password={} karakter\n",
+        if v_nip.contains(&akun.nip) { "terisi" } else { "TIDAK terisi" },
+        akun.password.chars().count()
+    ));
+    let _ = v_pw;
     submit(page, Duration::from_secs(10)).await?;
+    stabil(Duration::from_secs(1)).await;
+    let teks_login = page
+        .evaluate("() => (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 400)")
+        .await
+        .ok()
+        .and_then(|r| r.into_value::<String>().ok())
+        .unwrap_or_default();
+    pf(&format!("      Setelah submit login: url={} teks={teks_login}\n", url_halaman(page).await));
 
     p("[2/5] Masukkan kode MFA...");
     for _ in 0..15 {
